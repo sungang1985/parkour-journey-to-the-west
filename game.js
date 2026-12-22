@@ -37,9 +37,16 @@
   const STAGE_LI = 1000;       // 每一难的里程
   const STAND_H = 76, SLIDE_H = 38;
   const FONT = '"Ma Shan Zheng","STKaiti","KaiTi","Kaiti SC",serif';
+  const NUM_FONT = '"Noto Serif SC","Songti SC","SimSun",serif';
   const INK = '#1b1411';
   const SILK = '#efe0b9';
   const STORE_KEY = 'dasheng-xixing:best';
+
+  // 声音在 audio.js；没加载到就静音运行
+  const A = window.GameAudio || {
+    unlock() {}, play() {}, startMusic() {}, stopMusic() {}, mood() {}, hold() {},
+    toggle() { return false; }, setAll() {}, settings: { sfx: false, music: false },
+  };
 
   // ---------------------------------------------------------------- 关卡与配色
   const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -102,7 +109,11 @@
     deadT: 0,
     overT: 0,
     slideHints: 2,       // 头几个需要滑铲的障碍带提示
+    jumpHints: 0,        // 没有最高分的新玩家，头两个障碍提示怎么跳
     newRecord: false,
+    bestAtStart: 0,
+    recordCalled: false, // 本局已经喊过“破纪录”
+    resume: 0,           // 继续游戏前的倒数
   };
 
   const P = {
@@ -164,8 +175,8 @@
     }
   }
 
-  function floatText(text, x, y, size = 26, color = SILK) {
-    texts.push({ text, x, y, size, color, life: 0, max: 0.9 });
+  function floatText(text, x, y, size = 26, color = SILK, num = false) {
+    texts.push({ text, x, y, size, color, num, life: 0, max: 0.9 });
   }
 
   // ---------------------------------------------------------------- 计分与连击
@@ -175,16 +186,24 @@
   const MILESTONES = { 5: '好！', 10: '妙！', 20: '大圣神威！', 30: '齐天大圣！' };
 
   function addCombo(points, x, y) {
+    const before = multiplier();
     S.combo++;
     S.maxCombo = Math.max(S.maxCombo, S.combo);
     S.comboWin = comboWindow();
     S.comboT = S.comboWin;
-    const gain = points * multiplier();
+    const mult = multiplier();
+    const gain = points * mult;
     S.bonus += gain;
-    floatText('+' + gain, x, y, 24, '#ffe9a8');
+    floatText('+' + gain, x, y, 21, '#ffe9a8', true);
+    // 蟠桃的音调随连击走高；过障是一声梆子
+    if (points === 10) A.play('peach', { rate: 1 + Math.min(S.combo, 40) * 0.012 });
+    else A.play('tap', { rate: 0.9 + mult * 0.05 });
     const word = MILESTONES[S.combo] || (S.combo > 30 && S.combo % 10 === 0 ? '万夫莫当！' : '');
-    if (word) floatText(word, view.px + 60, view.groundY - 190, 46, '#ffd75e');
-    popCombo();
+    if (word) {
+      floatText(word, view.px + 60, view.groundY - 190, 46, '#ffd75e');
+      A.play('cheer');
+    }
+    popCombo(mult > before);
   }
 
   // ---------------------------------------------------------------- 程序生成
@@ -194,8 +213,8 @@
     const o = { type, wx, w: WIDTH[type], seed: rand(100), passed: false, hint: false };
     if (type === 'rock') o.h = rand(34, 42);
     if (type === 'bat' || type === 'gate') {
-      if (S.slideHints > 0) { o.hint = true; S.slideHints--; }
-    }
+      if (S.slideHints > 0) { o.hint = 'slide'; S.slideHints--; }
+    } else if (S.jumpHints > 0) { o.hint = 'jump'; S.jumpHints--; }
     obstacles.push(o);
     return o;
   }
@@ -306,11 +325,13 @@
     P.vy = JUMP_V; P.onGround = false; P.jumps = 1;
     P.sliding = false; P.syv += 5.5;
     puff(view.px - 6, 2, 5, { vy0: -60, vy1: -5 });
+    A.play('jump', { rate: rand(0.95, 1.07) });
   }
 
   function startSpin() {
     P.vy = JUMP2_V; P.jumps = 2;
     P.spinning = true; P.spinT = 0; P.syv += 3;
+    A.play('spin', { rate: rand(0.97, 1.05) });
     // 筋斗云
     puff(view.px, P.y - 4, 9, { type: 'cloud', vx0: -120, vx1: 60, vy0: -20, vy1: 60, s0: 9, s1: 17, l0: 0.35, l1: 0.6, follow: 0.5 });
   }
@@ -320,12 +341,14 @@
     P.spinning = false; P.spin = 0;
     P.syv -= clamp(impact / 150, 2.5, 8);
     puff(view.px, 2, 7, { vx0: -130, vx1: 90, vy0: -70, vy1: -8 });
+    A.play('land', { gain: clamp(impact / 900, 0.4, 1.2), rate: rand(0.94, 1.06) });
     if (input.down && !P.slideLock) beginSlide();
   }
 
   function beginSlide() {
     P.sliding = true; P.slideT = 0;
     puff(view.px + 10, 2, 4, { vx0: -40, vx1: 60, vy0: -50, vy1: -5 });
+    A.play('slide', { rate: rand(0.95, 1.08) });
   }
 
   function updatePlayer(dt) {
@@ -403,9 +426,10 @@
   }
 
   // ---------------------------------------------------------------- 一局的开始与结束
-  function startRun() {
-    if (S.mode !== 'title' && S.mode !== 'over') return;
-    S.mode = 'run'; S.paused = false;
+  function startRun(force) {
+    if (force !== true && S.mode !== 'title' && S.mode !== 'over') return;
+    S.mode = 'run'; S.paused = false; S.resume = 0;
+    S.bestAtStart = S.best; S.recordCalled = false;
     S.t = 0; S.run = 0; S.bonus = 0; S.score = 0;
     S.combo = 0; S.comboT = 0; S.maxCombo = 0;
     S.stage = 0; S.speed = SPEED_START;
@@ -421,8 +445,13 @@
     });
     input.jump = false; input.down = false;
     ui.title.hidden = true; ui.over.hidden = true; ui.paused.hidden = true;
+    ui.paused.classList.remove('counting');
     ui.hud.hidden = false;
+    ui.pauseBtn.hidden = false;
+    ui.hudBest.classList.remove('beaten');
     ui.touchHints.hidden = !coarse;
+    A.unlock(); A.hold(false); A.mood(true); A.startMusic();
+    A.play('drum');
     document.activeElement && document.activeElement.blur && document.activeElement.blur();
     showBanner();
     syncHud(true);
@@ -446,26 +475,50 @@
     S.score = S.bonus + Math.floor(S.run / LI);
     if (S.score > S.best) { S.best = S.score; S.newRecord = true; saveBest(S.best); }
     ui.touchHints.hidden = true;
+    ui.pauseBtn.hidden = true;
+    A.play('hit');
+    A.mood(false);
   }
 
   function showOver() {
     S.mode = 'over'; S.overT = 0;
-    ui.overScore.textContent = S.score;
+    delete shown.overScore;
+    ui.overScore.textContent = reduceMotion ? S.score : 0;
     ui.overBest.textContent = S.best;
     ui.overLi.textContent = Math.floor(S.run / LI);
     ui.overCombo.textContent = S.maxCombo;
     ui.overStage.textContent = STAGES[S.stage % STAGES.length].name;
     ui.newRecord.hidden = !S.newRecord;
+    const num = document.createElement('b');
+    if (!S.newRecord) {
+      num.textContent = S.best - S.score;
+      ui.overGap.replaceChildren('距最高分还差 ', num, ' 分');
+    } else if (S.bestAtStart > 0) {
+      num.textContent = S.score - S.bestAtStart;
+      ui.overGap.replaceChildren('比旧纪录多出 ', num, ' 分');
+    } else ui.overGap.replaceChildren('第一次留下纪录');
     ui.titleBest.textContent = S.best;
     ui.over.hidden = false;
     ui.hud.hidden = true;
+    A.play('gong');
   }
 
   function setPaused(on) {
     if (S.mode !== 'run') on = false;
-    S.paused = on;
+    S.paused = on; S.resume = 0;
     ui.paused.hidden = !on;
+    ui.paused.classList.remove('counting');
+    ui.pausedTitle.textContent = '暂停';
     if (on) { input.jump = false; input.down = false; }
+    A.hold(on || document.hidden);
+  }
+
+  // 继续之前倒数三下，给手一点准备时间
+  function requestResume() {
+    if (!S.paused || S.resume > 0) return;
+    S.resume = 1.5;
+    ui.paused.classList.add('counting');
+    ui.pausedTitle.textContent = '三';
   }
 
   // ---------------------------------------------------------------- 每帧更新
@@ -489,7 +542,7 @@
 
       const li = S.run / LI;
       const st = Math.floor(li / STAGE_LI);
-      if (st !== S.stage) { S.stage = st; showBanner(); }
+      if (st !== S.stage) { S.stage = st; showBanner(); A.play('drum'); }
 
       updatePlayer(dt);
       updatePlayerAnim(dt);
@@ -520,6 +573,12 @@
           if (S.comboT <= 0) S.combo = 0;
         }
         S.score = S.bonus + Math.floor(li);
+        if (!S.recordCalled && S.bestAtStart > 0 && S.score > S.bestAtStart) {
+          S.recordCalled = true;
+          floatText('破纪录！', view.px + 70, view.groundY - 236, 44, '#ffd75e');
+          A.play('cheer');
+          ui.hudBest.classList.add('beaten');
+        }
       }
       obstacles = obstacles.filter(o => o.wx - S.scroll + o.w > -140);
       peaches = peaches.filter(p => !p.got && p.wx - S.scroll > -60);
@@ -589,7 +648,7 @@
     ctx.fillRect(0, 0, w, gy + 2);
 
     // 日轮
-    const sx = w * 0.74, sy = gy - 300;
+    const sx = w * 0.74, sy = gy - 300 * clamp(view.h / 540, 1, 1.5);
     const halo = ctx.createRadialGradient(sx, sy, 20, sx, sy, 150);
     halo.addColorStop(0, col(pal.sun, 0.35));
     halo.addColorStop(1, col(pal.sun, 0));
@@ -598,9 +657,9 @@
     ctx.fillStyle = col(pal.sun);
     ctx.beginPath(); ctx.arc(sx, sy, 44, 0, TAU); ctx.fill();
 
-    drawClouds(0.03, gy - 330, 0.55, 7);
-
     const k = clamp(view.h / 540, 1, 1.5);
+    drawClouds(0.03, gy - 330 * k, 0.55, 7);
+
     for (const L of LAYERS) {
       const off = S.scroll * L.par;
       ctx.beginPath();
@@ -712,7 +771,8 @@
     ctx.restore();
     if (o.hint && x > view.px + 40 && S.mode === 'run') {
       const bob = Math.sin(S.time * 9) * 3;
-      label(coarse ? '按住左侧 滑铲' : '按 ↓ 滑铲', clamp(x - 30, 120, view.w - 110), view.groundY - 96 + bob, 26, '#ffe9a8');
+      const text = o.hint === 'jump' ? (coarse ? '点按 跳跃' : '按 空格 跳跃') : (coarse ? '按住左侧 滑铲' : '按 ↓ 滑铲');
+      label(text, clamp(x - 30, 120, view.w - 110), view.groundY - (o.hint === 'jump' ? 120 : 96) + bob, 26, '#ffe9a8');
     }
   }
 
@@ -1165,8 +1225,8 @@
     }
   }
 
-  function label(text, x, y, size, color, alpha = 1) {
-    ctx.font = `${size}px ${FONT}`;
+  function label(text, x, y, size, color, alpha = 1, num = false) {
+    ctx.font = num ? `900 ${size}px ${NUM_FONT}` : `${size}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.globalAlpha = alpha;
@@ -1181,7 +1241,7 @@
     for (const t of texts) {
       const k = t.life / t.max;
       const pop = 1 + 0.5 * Math.max(0, 1 - t.life / 0.12);
-      label(t.text, t.x, t.y, t.size * pop, t.color, k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3);
+      label(t.text, t.x, t.y, t.size * pop, t.color, k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3, t.num);
     }
   }
 
@@ -1216,6 +1276,9 @@
   // ---------------------------------------------------------------- 界面
   const ui = {
     hud: $('hud'), score: $('score'), li: $('li'), stageName: $('stageName'), best: $('best'),
+    hudBest: $('hudBest'), stageBar: $('stageBar'), comboBarBox: $('comboBar').parentElement,
+    pauseBtn: $('pauseBtn'), musicBtn: $('musicBtn'), sfxBtn: $('sfxBtn'),
+    pausedTitle: $('pausedTitle'), overGap: $('overGap'),
     combo: $('combo'), comboN: $('comboN'), comboMult: $('comboMult'), comboBar: $('comboBar'),
     banner: $('banner'), bannerNo: $('bannerNo'), bannerName: $('bannerName'),
     title: $('title'), titleBest: $('titleBest'), over: $('over'),
@@ -1230,25 +1293,40 @@
 
   function syncHud(force) {
     if (force) for (const k in shown) delete shown[k];
+    const li = S.run / LI;
     setText(ui.score, 'score', S.score);
-    setText(ui.li, 'li', Math.floor(S.run / LI));
+    setText(ui.li, 'li', Math.floor(li));
     setText(ui.best, 'best', Math.max(S.best, S.score));
     const st = STAGES[S.stage % STAGES.length];
     setText(ui.stageName, 'stage', `第${cnNum(S.stage + 1)}难 ${st.name}`);
+    ui.stageBar.style.transform = `scaleX(${((li % STAGE_LI) / STAGE_LI).toFixed(3)})`;
     const on = S.combo >= 2;
     if (shown.comboOn !== on) { shown.comboOn = on; ui.combo.classList.toggle('on', on); }
     if (on) {
       setText(ui.comboN, 'combo', S.combo);
       setText(ui.comboMult, 'mult', '×' + multiplier());
-      ui.comboBar.style.transform = `scaleX(${clamp(S.comboT / S.comboWin, 0, 1).toFixed(3)})`;
+      const left = clamp(S.comboT / S.comboWin, 0, 1);
+      ui.comboBar.style.transform = `scaleX(${left.toFixed(3)})`;
+      const low = left < 0.3;
+      if (shown.comboLow !== low) { shown.comboLow = low; ui.comboBarBox.classList.toggle('low', low); }
     }
   }
 
-  function popCombo() {
+  function popCombo(multUp) {
     if (reduceMotion || !ui.comboN.animate) return;
     ui.comboN.animate(
-      [{ transform: 'scale(1.5) rotate(-6deg)' }, { transform: 'scale(1)' }],
+      [{ transform: 'scale(1.45) rotate(-6deg)' }, { transform: 'scale(1)' }],
       { duration: 220, easing: 'cubic-bezier(.2,.9,.3,1.4)' });
+    if (multUp) {
+      ui.comboMult.animate(
+        [{ transform: 'rotate(-4deg) scale(2.2)', background: '#e9b44c' }, { transform: 'rotate(-4deg) scale(1)' }],
+        { duration: 420, easing: 'cubic-bezier(.2,.9,.3,1.3)' });
+    }
+  }
+
+  function syncSoundButtons() {
+    ui.musicBtn.setAttribute('aria-pressed', String(A.settings.music));
+    ui.sfxBtn.setAttribute('aria-pressed', String(A.settings.sfx));
   }
 
   function showBanner() {
@@ -1262,7 +1340,7 @@
 
   // ---------------------------------------------------------------- 输入
   function jumpDown() {
-    if (S.paused) { setPaused(false); return; }
+    if (S.paused) { requestResume(); return; }
     if (S.mode === 'title') { startRun(); return; }
     if (S.mode === 'over') { if (S.overT > 0.45) startRun(); return; }
     if (S.mode !== 'run') return;
@@ -1288,7 +1366,15 @@
     if (jump) jumpDown();
     else if (down) slideDown();
     else if (e.code === 'Enter') { if (S.mode !== 'run') jumpDown(); }
-    else if (e.code === 'KeyP' || e.code === 'Escape') { if (S.mode === 'run') setPaused(!S.paused); }
+    else if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (S.mode !== 'run') return;
+      if (S.paused && S.resume <= 0) requestResume(); else setPaused(true);
+    } else if (e.code === 'KeyM') {
+      A.unlock();
+      A.setAll(!(A.settings.sfx || A.settings.music));
+      if (A.settings.music) A.startMusic();
+      syncSoundButtons();
+    }
   });
   addEventListener('keyup', e => {
     if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') { e.preventDefault(); jumpUp(); }
@@ -1314,10 +1400,35 @@
   addEventListener('pointercancel', pointerEnd);
   stage.addEventListener('contextmenu', e => e.preventDefault());
 
-  $('startBtn').addEventListener('click', startRun);
-  $('restartBtn').addEventListener('click', startRun);
-  $('pauseBtn').addEventListener('click', e => { setPaused(!S.paused); e.currentTarget.blur(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
+  // 浏览器要先有一次操作才放行声音；触屏的放行发生在抬手时
+  for (const type of ['keydown', 'mousedown', 'pointerup', 'touchend']) {
+    addEventListener(type, () => A.unlock(), { capture: true, passive: true });
+  }
+
+  $('startBtn').addEventListener('click', () => startRun());
+  $('restartBtn').addEventListener('click', () => startRun());
+  $('resumeBtn').addEventListener('click', () => requestResume());
+  $('quitBtn').addEventListener('click', () => { A.hold(false); startRun(true); });
+  ui.pauseBtn.addEventListener('click', e => {
+    if (S.paused && S.resume <= 0) requestResume(); else setPaused(true);
+    e.currentTarget.blur();
+  });
+  ui.musicBtn.addEventListener('click', e => {
+    A.unlock();
+    if (A.toggle('music')) A.startMusic();
+    syncSoundButtons();
+    e.currentTarget.blur();
+  });
+  ui.sfxBtn.addEventListener('click', e => {
+    A.unlock();
+    if (A.toggle('sfx')) A.play('tap');
+    syncSoundButtons();
+    e.currentTarget.blur();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (S.mode === 'run') setPaused(true); A.hold(true); }
+    else A.hold(S.paused);
+  });
   addEventListener('blur', () => { input.jump = false; input.down = false; });
   addEventListener('resize', resize);
 
@@ -1326,7 +1437,13 @@
   function frame(now) {
     const real = Math.min(0.05, (now - last) / 1000 || 0);
     last = now;
-    if (!S.paused) {
+    if (S.paused) {
+      if (S.resume > 0) {
+        S.resume -= real;
+        if (S.resume <= 0) setPaused(false);
+        else ui.pausedTitle.textContent = '一二三'[Math.min(2, Math.floor(S.resume / 0.5))];
+      }
+    } else {
       if (S.freeze > 0) S.freeze -= real;
       else {
         // 高速时拆成小步，免得一帧穿过障碍
@@ -1334,6 +1451,10 @@
         while (left > 0.0001 && S.freeze <= 0) { const dt = Math.min(left, 1 / 120); update(dt); left -= dt; }
       }
       if (S.mode === 'run') syncHud(false);
+      else if (S.mode === 'over' && !reduceMotion) {
+        const k = clamp(S.overT / 0.7, 0, 1);       // 结算分数滚动上来
+        setText(ui.overScore, 'overScore', Math.round(S.score * (1 - Math.pow(1 - k, 3))));
+      }
     }
     render();
     requestAnimationFrame(frame);
@@ -1343,9 +1464,12 @@
     S.best = Math.max(loadBest(), (data && +data.best) || 0);
     ui.titleBest.textContent = S.best;
     ui.titleBest.parentElement.hidden = S.best === 0;
+    S.jumpHints = S.best === 0 ? 2 : 0;
+    syncSoundButtons();
     resize();
     if (document.fonts && document.fonts.load) {
-      document.fonts.load(`32px "Ma Shan Zheng"`, '好妙大圣神威齐天万夫莫当妖按住左侧滑铲0123456789+').catch(() => {});
+      document.fonts.load(`32px "Ma Shan Zheng"`, '好妙大圣神威齐天万夫莫当妖按住左侧滑铲点空格跳跃破纪录！↓').catch(() => {});
+      document.fonts.load(`900 24px "Noto Serif SC"`, '0123456789+').catch(() => {});
     }
     requestAnimationFrame(frame);
   }
