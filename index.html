@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大圣西行</title>
+<meta name="claude:search" content="大圣西行是一款以《西游记》孙悟空为主角的浏览器无尽跑酷游戏。玩家用空格或单击跳跃、空中再按翻筋斗二段跳、按下键滑铲，躲开山石、小妖、火焰、蝠妖和闸门，吃蟠桃攒连击，速度越跑越快。画面是青绿山水风格的横向卷轴，最高分保存在本机浏览器。Endless runner, Sun Wukong, Journey to the West.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&amp;family=Noto+Serif+SC:wght@500;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="game" aria-label="大圣西行游戏画面"></canvas>
+
+  <div class="hud" id="hud" hidden>
+    <div class="hud-score">
+      <div class="score" id="score">0</div>
+      <div class="hud-sub"><span id="li">0</span> 里 · <span id="stageName">第一难 花果山</span></div>
+    </div>
+    <div class="combo" id="combo">
+      <div class="combo-line"><b id="comboN">0</b><span>连击</span><i id="comboMult">×1</i></div>
+      <div class="combo-bar"><div id="comboBar"></div></div>
+    </div>
+    <div class="hud-best">
+      <span class="hud-label">最高</span><span id="best">0</span>
+      <button class="icon-btn" id="pauseBtn" type="button" aria-label="暂停">
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="4" y="3" width="4" height="14"/><rect x="12" y="3" width="4" height="14"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="banner" id="banner" aria-live="polite"><small id="bannerNo"></small><strong id="bannerName"></strong></div>
+
+  <div class="touch-hints" id="touchHints" hidden>
+    <span>按住 滑铲</span><span>点按 跳跃</span>
+  </div>
+
+  <section class="scroll scroll-title" id="title" aria-labelledby="gameTitle">
+    <div class="scroll-body">
+      <button class="btn" id="startBtn" type="button">启程</button>
+      <ul class="keys keys-desk">
+        <li><span class="k"><kbd>空格</kbd><kbd>单击</kbd></span>跳跃，空中再按翻个筋斗</li>
+        <li><span class="k"><kbd>↓</kbd><kbd>S</kbd></span>滑铲，钻过蝠妖和闸门</li>
+        <li><span class="k"><kbd>P</kbd></span>暂停</li>
+      </ul>
+      <ul class="keys keys-touch">
+        <li><span class="k"><kbd>点按</kbd></span>跳跃，空中再点翻个筋斗</li>
+        <li><span class="k"><kbd>按住左侧</kbd></span>滑铲，钻过蝠妖和闸门</li>
+      </ul>
+      <p class="tip">连过妖障、连吃蟠桃攒连击，连击越高得分越多。</p>
+      <p class="record">最高分 <b id="titleBest">0</b></p>
+    </div>
+    <div class="scroll-head">
+      <h1 class="vtitle" id="gameTitle">大圣西行</h1>
+      <p class="vsub">十万八千里 一路筋斗</p>
+      <span class="seal" aria-hidden="true">无尽跑酷</span>
+    </div>
+  </section>
+
+  <section class="scroll scroll-over" id="over" hidden aria-labelledby="overTitle">
+    <div class="scroll-body">
+      <p class="over-label">本次得分</p>
+      <p class="over-score" id="overScore">0</p>
+      <dl class="stats">
+        <div><dt>最高分</dt><dd id="overBest">0</dd></div>
+        <div><dt>行程</dt><dd><span id="overLi">0</span> 里</dd></div>
+        <div><dt>最高连击</dt><dd id="overCombo">0</dd></div>
+        <div><dt>止步于</dt><dd id="overStage">花果山</dd></div>
+      </dl>
+      <button class="btn" id="restartBtn" type="button">再闯一次</button>
+      <p class="tip">按空格或单击也能重新开始</p>
+    </div>
+    <div class="scroll-head">
+      <h2 class="vtitle vtitle-sm" id="overTitle">此难未过</h2>
+      <span class="seal seal-record" id="newRecord" hidden>新纪录</span>
+    </div>
+  </section>
+
+  <div class="paused" id="paused" hidden>
+    <strong>暂停</strong>
+    <span>按空格或单击继续</span>
+  </div>
+</main>
+<script src="game.js"></script>
+</body>
+</html>
