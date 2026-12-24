@@ -167,6 +167,26 @@
     view.h = ch / s;
     view.groundY = Math.round(view.h - Math.max(104, view.h * 0.2));
     view.px = Math.max(140, view.w * 0.2);
+    fitScrolls();
+  }
+
+  // 兜底：窗口再小，挂轴也要整张留在画面里，并且不压右上角的按钮。
+  // 样式已经照顾了常见尺寸，这里只在仍然放不下时把整张挂轴等比缩小。
+  function fitScrolls() {
+    const box = stage.getBoundingClientRect();
+    const keep = document.querySelector('.controls').getBoundingClientRect();
+    for (const el of document.querySelectorAll('.scroll')) {
+      el.style.scale = '';
+      if (!el.getClientRects().length) continue;
+      el.style.setProperty('--half', el.offsetHeight / 2 + 'px');
+      for (let k = 1; k > 0.5; k -= 0.03) {
+        if (k < 1) el.style.scale = k.toFixed(2);
+        const r = el.getBoundingClientRect();
+        const inside = r.top >= box.top + 6 && r.bottom <= box.bottom - 6 && r.left >= box.left + 12 && r.right <= box.right - 12;
+        const clear = r.right <= keep.left - 6 || r.top >= keep.bottom + 6;
+        if (inside && clear) break;
+      }
+    }
   }
 
   // ---------------------------------------------------------------- 粒子与飘字
@@ -527,6 +547,7 @@
     }
     syncTitleRecord();
     ui.over.hidden = false;
+    fitScrolls();
     ui.hud.hidden = true;
     A.play('gong');
   }
@@ -535,6 +556,7 @@
     if (S.mode !== 'run') on = false;
     S.paused = on; S.resume = 0;
     ui.paused.hidden = !on;
+    fitScrolls();
     ui.paused.classList.remove('counting');
     ui.pausedCount.textContent = '';
     if (on) { input.jump = false; input.down = false; releasePads(); }
@@ -1582,6 +1604,7 @@
       if (ui.title.classList.contains('ready')) return;
       renderIcons();
       ui.title.classList.add('ready');
+      fitScrolls();
     };
     if (document.fonts && document.fonts.load) {
       Promise.all([
@@ -1591,6 +1614,7 @@
       ]).then(reveal, reveal);
       setTimeout(reveal, 1500);
     } else reveal();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitScrolls);
     requestAnimationFrame(frame);
   }
 
