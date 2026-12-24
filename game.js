@@ -9,7 +9,7 @@
   const $ = id => document.getElementById(id);
   const stage = $('stage');
   const canvas = $('game');
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d');   // 画图鉴小图时会临时换成别的画布
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const coarse = matchMedia('(hover: none) and (pointer: coarse)').matches;
 
@@ -75,6 +75,17 @@
   const mixc = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
   const BLACK = [0, 0, 0], WHITE = [255, 255, 255];
 
+  // 称号：悟空在原著里先后得到的名号，按得分授予
+  const RANKS = [
+    [0, '石猴'], [300, '美猴王'], [1000, '孙悟空'], [2500, '弼马温'],
+    [6000, '齐天大圣'], [15000, '孙行者'], [40000, '斗战胜佛'],
+  ];
+  function rankIndex(score) {
+    let i = 0;
+    while (i + 1 < RANKS.length && score >= RANKS[i + 1][0]) i++;
+    return i;
+  }
+
   function cnNum(n) {
     const d = '零一二三四五六七八九';
     if (n < 10) return d[n];
@@ -114,6 +125,7 @@
     bestAtStart: 0,
     recordCalled: false, // 本局已经喊过“破纪录”
     resume: 0,           // 继续游戏前的倒数
+    rank: 0,             // 本局已达到的称号
   };
 
   const P = {
@@ -183,10 +195,11 @@
   const multiplier = () => Math.min(8, 1 + Math.floor(S.combo / 10));
   const comboWindow = () => Math.max(1.2, 2.6 - 0.02 * S.combo);
 
-  const MILESTONES = { 5: '好！', 10: '妙！', 20: '大圣神威！', 30: '齐天大圣！' };
+  const MILESTONES = { 5: '好！', 10: '妙！', 20: '大圣神威！', 30: '所向披靡！' };
 
   function addCombo(points, x, y) {
     const before = multiplier();
+    if (S.combo === 0) ui.combo.classList.remove('lost');   // 断连的灰色动画别盖住新的连击
     S.combo++;
     S.maxCombo = Math.max(S.maxCombo, S.combo);
     S.comboWin = comboWindow();
@@ -200,7 +213,7 @@
     else A.play('tap', { rate: 0.9 + mult * 0.05 });
     const word = MILESTONES[S.combo] || (S.combo > 30 && S.combo % 10 === 0 ? '万夫莫当！' : '');
     if (word) {
-      floatText(word, view.px + 60, view.groundY - 190, 46, '#ffd75e');
+      floatText(word, view.px + 190, view.groundY - 230, 46, '#ffd75e');
       A.play('cheer');
     }
     popCombo(mult > before);
@@ -429,7 +442,7 @@
   function startRun(force) {
     if (force !== true && S.mode !== 'title' && S.mode !== 'over') return;
     S.mode = 'run'; S.paused = false; S.resume = 0;
-    S.bestAtStart = S.best; S.recordCalled = false;
+    S.bestAtStart = S.best; S.recordCalled = false; S.rank = 0;
     S.t = 0; S.run = 0; S.bonus = 0; S.score = 0;
     S.combo = 0; S.comboT = 0; S.maxCombo = 0;
     S.stage = 0; S.speed = SPEED_START;
@@ -449,6 +462,7 @@
     ui.hud.hidden = false;
     ui.pauseBtn.hidden = false;
     ui.hudBest.classList.remove('beaten');
+    ui.combo.classList.remove('lost');
     ui.touchHints.hidden = !coarse;
     A.unlock(); A.hold(false); A.mood(true); A.startMusic();
     A.play('drum');
@@ -497,7 +511,21 @@
       num.textContent = S.score - S.bestAtStart;
       ui.overGap.replaceChildren('比旧纪录多出 ', num, ' 分');
     } else ui.overGap.replaceChildren('第一次留下纪录');
-    ui.titleBest.textContent = S.best;
+    const r = rankIndex(S.score);
+    ui.overRank.textContent = RANKS[r][1];
+    ui.rankBar.style.transform = 'scaleX(0)';
+    if (r + 1 < RANKS.length) {
+      const from = RANKS[r][0], to = RANKS[r + 1][0];
+      const need = document.createElement('b');
+      need.textContent = to - S.score;
+      ui.rankNext.replaceChildren('再得 ', need, ` 分，晋封「${RANKS[r + 1][1]}」`);
+      const fill = ((S.score - from) / (to - from)).toFixed(3);
+      requestAnimationFrame(() => requestAnimationFrame(() => { ui.rankBar.style.transform = `scaleX(${fill})`; }));
+    } else {
+      ui.rankNext.replaceChildren('已是最高称号');
+      requestAnimationFrame(() => requestAnimationFrame(() => { ui.rankBar.style.transform = 'scaleX(1)'; }));
+    }
+    syncTitleRecord();
     ui.over.hidden = false;
     ui.hud.hidden = true;
     A.play('gong');
@@ -508,8 +536,8 @@
     S.paused = on; S.resume = 0;
     ui.paused.hidden = !on;
     ui.paused.classList.remove('counting');
-    ui.pausedTitle.textContent = '暂停';
-    if (on) { input.jump = false; input.down = false; }
+    ui.pausedCount.textContent = '';
+    if (on) { input.jump = false; input.down = false; releasePads(); }
     A.hold(on || document.hidden);
   }
 
@@ -518,7 +546,7 @@
     if (!S.paused || S.resume > 0) return;
     S.resume = 1.5;
     ui.paused.classList.add('counting');
-    ui.pausedTitle.textContent = '三';
+    ui.pausedCount.textContent = '三';
   }
 
   // ---------------------------------------------------------------- 每帧更新
@@ -564,18 +592,23 @@
           const x = p.wx - S.scroll;
           if (x > pb.l - 18 && x < pb.r + 18 && p.h > pb.b - 16 && p.h < pb.t + 16) {
             p.got = true;
-            addCombo(10, x, view.groundY - p.h - 18);
+            addCombo(10, x + 46, view.groundY - p.h - 10);   // 数字冒在身前，不挡住悟空
             puff(x, p.h, 7, { type: 'star', vx0: -120, vx1: 160, vy0: -200, vy1: 80, g: 300, s0: 4, s1: 8, l0: 0.3, l1: 0.55, follow: 0.6, color: '#ffc9d2' });
           }
         }
         if (S.combo > 0) {
           S.comboT -= dt;
-          if (S.comboT <= 0) S.combo = 0;
+          if (S.comboT <= 0) { if (S.combo >= 5) comboLost(); S.combo = 0; }
         }
         S.score = S.bonus + Math.floor(li);
+        if (S.rank + 1 < RANKS.length && S.score >= RANKS[S.rank + 1][0]) {
+          S.rank = rankIndex(S.score);
+          showBanner('晋封', RANKS[S.rank][1]);
+          A.play('cheer');
+        }
         if (!S.recordCalled && S.bestAtStart > 0 && S.score > S.bestAtStart) {
           S.recordCalled = true;
-          floatText('破纪录！', view.px + 70, view.groundY - 236, 44, '#ffd75e');
+          floatText('破纪录！', view.px + 190, view.groundY - 300, 44, '#ffd75e');
           A.play('cheer');
           ui.hudBest.classList.add('beaten');
         }
@@ -772,7 +805,7 @@
     if (o.hint && x > view.px + 40 && S.mode === 'run') {
       const bob = Math.sin(S.time * 9) * 3;
       const text = o.hint === 'jump' ? (coarse ? '点按 跳跃' : '按 空格 跳跃') : (coarse ? '按住左侧 滑铲' : '按 ↓ 滑铲');
-      label(text, clamp(x - 30, 120, view.w - 110), view.groundY - (o.hint === 'jump' ? 120 : 96) + bob, 26, '#ffe9a8');
+      tag(text, clamp(x - 34, 120, view.w - 110), view.groundY - (o.hint === 'jump' ? 124 : 104) + bob);
     }
   }
 
@@ -939,6 +972,11 @@
     ctx.translate(x, y);
     ctx.fillStyle = 'rgba(255,240,200,.28)';
     ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.fill();
+    peachShape();
+    ctx.restore();
+  }
+
+  function peachShape() {
     ctx.lineJoin = 'round';
     ctx.fillStyle = '#4f9a4a'; ctx.strokeStyle = INK; ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.moveTo(1, -8); ctx.quadraticCurveTo(12, -17, 15, -7); ctx.quadraticCurveTo(7, -4, 1, -8); ctx.fill(); ctx.stroke();
@@ -954,7 +992,6 @@
     ctx.fill(); ctx.stroke();
     ctx.strokeStyle = 'rgba(160,40,60,.5)'; ctx.lineWidth = 1.4;
     ctx.beginPath(); ctx.moveTo(0, -6); ctx.quadraticCurveTo(-3, 3, 0, 11); ctx.stroke();
-    ctx.restore();
   }
 
   // ---------------------------------------------------------------- 悟空
@@ -1237,6 +1274,28 @@
     ctx.globalAlpha = 1;
   }
 
+  // 新手提示：一张纸签，尖角指向右下的障碍
+  function tag(text, x, y) {
+    ctx.font = `22px ${FONT}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width + 26, h = 36, r = 5;
+    const l = x - w / 2, t = y - h / 2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(l + r, t); ctx.lineTo(l + w - r, t); ctx.quadraticCurveTo(l + w, t, l + w, t + r);
+    ctx.lineTo(l + w, t + h - r); ctx.quadraticCurveTo(l + w, t + h, l + w - r, t + h);
+    ctx.lineTo(l + w - 14, t + h); ctx.lineTo(l + w - 8, t + h + 11); ctx.lineTo(l + w - 30, t + h);
+    ctx.lineTo(l + r, t + h); ctx.quadraticCurveTo(l, t + h, l, t + h - r);
+    ctx.lineTo(l, t + r); ctx.quadraticCurveTo(l, t, l + r, t);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(27,20,17,.35)';
+    ctx.save(); ctx.translate(3, 3); ctx.fill(); ctx.restore();
+    ctx.fillStyle = SILK; ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = INK;
+    ctx.fillText(text, x, y - 1);
+  }
+
   function drawTexts() {
     for (const t of texts) {
       const k = t.life / t.max;
@@ -1278,7 +1337,10 @@
     hud: $('hud'), score: $('score'), li: $('li'), stageName: $('stageName'), best: $('best'),
     hudBest: $('hudBest'), stageBar: $('stageBar'), comboBarBox: $('comboBar').parentElement,
     pauseBtn: $('pauseBtn'), musicBtn: $('musicBtn'), sfxBtn: $('sfxBtn'),
-    pausedTitle: $('pausedTitle'), overGap: $('overGap'),
+    pausedCount: $('pausedCount'), overGap: $('overGap'),
+    overRank: $('overRank'), rankBar: $('rankBar'), rankNext: $('rankNext'),
+    titleRecord: $('titleRecord'), titleRank: $('titleRank'),
+    padSlide: $('padSlide'), padJump: $('padJump'),
     combo: $('combo'), comboN: $('comboN'), comboMult: $('comboMult'), comboBar: $('comboBar'),
     banner: $('banner'), bannerNo: $('bannerNo'), bannerName: $('bannerName'),
     title: $('title'), titleBest: $('titleBest'), over: $('over'),
@@ -1329,13 +1391,60 @@
     ui.sfxBtn.setAttribute('aria-pressed', String(A.settings.sfx));
   }
 
-  function showBanner() {
+  function showBanner(small, big) {
     const st = STAGES[S.stage % STAGES.length];
-    ui.bannerNo.textContent = `第${cnNum(S.stage + 1)}难`;
-    ui.bannerName.textContent = st.name;
+    ui.bannerNo.textContent = small || `第${cnNum(S.stage + 1)}难`;
+    ui.bannerName.textContent = big || st.name;
     ui.banner.classList.remove('show');
     void ui.banner.offsetWidth;
     ui.banner.classList.add('show');
+  }
+
+  let lostTimer = 0;
+  function comboLost() {
+    ui.combo.classList.add('lost');
+    clearTimeout(lostTimer);
+    lostTimer = setTimeout(() => ui.combo.classList.remove('lost'), 650);
+    A.play('tap', { rate: 0.6 });
+  }
+
+  function syncTitleRecord() {
+    ui.titleRecord.hidden = S.best === 0;
+    ui.titleBest.textContent = S.best;
+    ui.titleRank.textContent = RANKS[rankIndex(S.best)][1];
+  }
+
+  function releasePads() {
+    ui.padSlide.classList.remove('on');
+    ui.padJump.classList.remove('on');
+  }
+
+  // 标题挂轴上的图鉴：用游戏里同一套绘制函数画成小图
+  function peachIcon() { ctx.translate(0, 1); peachShape(); }
+  const ICONS = {
+    rock:  { box: [-3, -43, 52, 46],   draw: () => drawRock({ h: 38, seed: 1 }) },
+    demon: { box: [-4, -72, 48, 75],   draw: () => drawDemon({ seed: 1 }) },
+    fire:  { box: [20, -52, 64, 55],   draw: () => drawFire({ seed: 1 }) },
+    bat:   { box: [-5, -88, 56, 42],   draw: () => drawBat({ seed: 1 }) },
+    gate:  { box: [-14, -108, 84, 111], draw: () => drawGate({ seed: 1 }) },
+    peach: { box: [-16, -19, 34, 34],  draw: peachIcon },
+  };
+  function renderIcons() {
+    const main = ctx, dpr = 2;
+    for (const c of document.querySelectorAll('canvas[data-icon]')) {
+      const icon = ICONS[c.dataset.icon];
+      if (!icon) continue;
+      const [bx, by, bw, bh] = icon.box;
+      const h = +c.dataset.h || 36, k = h / bh, w = Math.round(bw * k);
+      c.width = w * dpr; c.height = h * dpr;
+      c.style.width = w + 'px'; c.style.height = h + 'px';
+      ctx = c.getContext('2d');
+      ctx.setTransform(k * dpr, 0, 0, k * dpr, -bx * k * dpr, -by * k * dpr);
+      ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      icon.draw();
+    }
+    ctx = main;
   }
 
   // ---------------------------------------------------------------- 输入
@@ -1389,12 +1498,14 @@
       e.clientX - stage.getBoundingClientRect().left < stage.clientWidth * 0.36;
     if (e.button === 2 || touchSlide) { pointers.set(e.pointerId, 'slide'); slideDown(); }
     else if (e.button === 0) { pointers.set(e.pointerId, 'jump'); jumpDown(); }
+    if (e.pointerType === 'touch' && S.mode === 'run') (touchSlide ? ui.padSlide : ui.padJump).classList.add('on');
   });
   function pointerEnd(e) {
     const kind = pointers.get(e.pointerId);
     if (!kind) return;
     pointers.delete(e.pointerId);
-    if (kind === 'jump') jumpUp(); else slideUp();
+    if (kind === 'jump') { jumpUp(); ui.padJump.classList.remove('on'); }
+    else { slideUp(); ui.padSlide.classList.remove('on'); }
   }
   addEventListener('pointerup', pointerEnd);
   addEventListener('pointercancel', pointerEnd);
@@ -1441,7 +1552,7 @@
       if (S.resume > 0) {
         S.resume -= real;
         if (S.resume <= 0) setPaused(false);
-        else ui.pausedTitle.textContent = '一二三'[Math.min(2, Math.floor(S.resume / 0.5))];
+        else ui.pausedCount.textContent = '一二三'[Math.min(2, Math.floor(S.resume / 0.5))];
       }
     } else {
       if (S.freeze > 0) S.freeze -= real;
@@ -1462,15 +1573,24 @@
 
   function boot(data) {
     S.best = Math.max(loadBest(), (data && +data.best) || 0);
-    ui.titleBest.textContent = S.best;
-    ui.titleBest.parentElement.hidden = S.best === 0;
+    syncTitleRecord();
     S.jumpHints = S.best === 0 ? 2 : 0;
     syncSoundButtons();
     resize();
+    // 挂轴等字体到了再展开，免得题字先用后备字体闪一下；最多等 1.5 秒
+    const reveal = () => {
+      if (ui.title.classList.contains('ready')) return;
+      renderIcons();
+      ui.title.classList.add('ready');
+    };
     if (document.fonts && document.fonts.load) {
-      document.fonts.load(`32px "Ma Shan Zheng"`, '好妙大圣神威齐天万夫莫当妖按住左侧滑铲点空格跳跃破纪录！↓').catch(() => {});
-      document.fonts.load(`900 24px "Noto Serif SC"`, '0123456789+').catch(() => {});
-    }
+      Promise.all([
+        document.fonts.load('84px "Ma Shan Zheng"', '大圣西行启程无尽跑酷跳翻滑桃妖'),
+        document.fonts.load('32px "Ma Shan Zheng"', '好妙大圣神威齐天万夫莫当所向披靡妖按住左侧滑铲点空格跳跃破纪录！↓晋封'),
+        document.fonts.load('900 24px "Noto Serif SC"', '0123456789+'),
+      ]).then(reveal, reveal);
+      setTimeout(reveal, 1500);
+    } else reveal();
     requestAnimationFrame(frame);
   }
 

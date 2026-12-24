@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>大圣西行</title>
 <meta name="claude:search" content="大圣西行是一款以《西游记》孙悟空为主角的浏览器无尽跑酷游戏。玩家用空格或单击跳跃、空中再按翻筋斗二段跳、按下键滑铲，躲开山石、小妖、火焰、蝠妖和闸门，吃蟠桃攒连击，速度越跑越快。画面是青绿山水风格的横向卷轴，配有锣鼓音效和民乐配乐，可分别开关；最高分保存在本机浏览器。Endless runner, Sun Wukong, Journey to the West.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23c3352b'/%3E%3Cpath d='M16 26C6 21 6 9 13 9c2 0 3 2 3 3 1-4 9-4 9 3 0 5-4 9-9 11z' fill='%23ffd9c0' stroke='%231b1411' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M16 9c3-5 8-4 8-1-3 1-6 1-8 1z' fill='%234f9a4a' stroke='%231b1411' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&amp;family=Noto+Serif+SC:wght@500;700;900&amp;display=swap" rel="stylesheet">
@@ -41,24 +42,45 @@
 
   <div class="banner" id="banner" aria-live="polite"><small id="bannerNo"></small><strong id="bannerName"></strong></div>
 
-  <div class="touch-hints" id="touchHints" hidden>
-    <span>按住 滑铲</span><span>点按 跳跃</span>
+  <div class="touch-pads" id="touchHints" hidden aria-hidden="true">
+    <div class="pad" id="padSlide">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 4v14M5.5 12 12 18.5 18.5 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>滑</span>
+    </div>
+    <div class="pad" id="padJump">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 20V6M5.5 12 12 5.5 18.5 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>跳</span>
+    </div>
   </div>
 
   <section class="scroll scroll-title" id="title" aria-labelledby="gameTitle">
     <div class="scroll-body">
-      <button class="btn" id="startBtn" type="button">启程</button>
-      <ul class="keys keys-desk">
-        <li><span class="k"><kbd>空格</kbd><kbd>单击</kbd></span>跳跃，空中再按翻个筋斗</li>
-        <li><span class="k"><kbd>↓</kbd><kbd>S</kbd></span>滑铲，钻过蝠妖和闸门</li>
-        <li><span class="k"><kbd>P</kbd><kbd>M</kbd></span>暂停、静音</li>
+      <ul class="moves">
+        <li>
+          <span class="move-badge">跳</span>
+          <span class="move-how"><span class="desk"><kbd>空格</kbd><kbd>单击</kbd></span><span class="touch"><kbd>点按屏幕</kbd></span></span>
+          <span class="move-icons"><canvas data-icon="rock"></canvas><canvas data-icon="demon"></canvas><canvas data-icon="fire"></canvas></span>
+        </li>
+        <li>
+          <span class="move-badge">翻</span>
+          <span class="move-how"><span class="desk">空中再按一次，翻个筋斗</span><span class="touch">空中再点一次，翻个筋斗</span></span>
+        </li>
+        <li>
+          <span class="move-badge">滑</span>
+          <span class="move-how"><span class="desk"><kbd>↓</kbd><kbd>S</kbd></span><span class="touch"><kbd>按住左侧</kbd></span></span>
+          <span class="move-icons"><canvas data-icon="bat"></canvas><canvas data-icon="gate"></canvas></span>
+        </li>
+        <li>
+          <span class="move-badge">桃</span>
+          <span class="move-how">连吃连过攒连击，越连分越高</span>
+          <span class="move-icons"><canvas data-icon="peach" data-h="26"></canvas></span>
+        </li>
       </ul>
-      <ul class="keys keys-touch">
-        <li><span class="k"><kbd>点按</kbd></span>跳跃，空中再点翻个筋斗</li>
-        <li><span class="k"><kbd>按住左侧</kbd></span>滑铲，钻过蝠妖和闸门</li>
-      </ul>
-      <p class="tip">连过妖障、连吃蟠桃攒连击，连击越高得分越多。</p>
-      <p class="record">最高分 <b id="titleBest">0</b></p>
+      <div class="start-row">
+        <button class="btn" id="startBtn" type="button">启程</button>
+        <p class="record" id="titleRecord" hidden><span>最高 <b id="titleBest">0</b></span><span class="rank-chip" id="titleRank"></span></p>
+      </div>
+      <p class="tip desk"><kbd>P</kbd> 暂停　<kbd>M</kbd> 静音</p>
     </div>
     <div class="scroll-head">
       <h1 class="vtitle" id="gameTitle">大圣西行</h1>
@@ -72,6 +94,13 @@
       <p class="over-label">本次得分</p>
       <p class="over-score" id="overScore">0</p>
       <p class="over-gap" id="overGap"></p>
+      <div class="rank-row">
+        <span class="rank-chip" id="overRank"></span>
+        <div class="rank-next">
+          <div class="rank-bar" aria-hidden="true"><div id="rankBar"></div></div>
+          <small id="rankNext"></small>
+        </div>
+      </div>
       <dl class="stats">
         <div><dt>最高分</dt><dd id="overBest">0</dd></div>
         <div><dt>行程</dt><dd><span id="overLi">0</span><small> 里</small></dd></div>
@@ -79,7 +108,7 @@
         <div><dt>止步于</dt><dd class="cn" id="overStage">花果山</dd></div>
       </dl>
       <button class="btn" id="restartBtn" type="button">再闯一次</button>
-      <p class="tip">按空格或单击也能重新开始</p>
+      <p class="tip"><span class="desk">按空格或单击也能重新开始</span><span class="touch">点按屏幕任意处也能重新开始</span></p>
     </div>
     <div class="scroll-head">
       <h2 class="vtitle vtitle-sm" id="overTitle">此难未过</h2>
@@ -88,12 +117,17 @@
   </section>
 
   <div class="paused" id="paused" hidden>
-    <strong id="pausedTitle">暂停</strong>
-    <div class="paused-actions" id="pausedActions">
-      <button class="btn" id="resumeBtn" type="button">继续</button>
-      <button class="btn btn-plain" id="quitBtn" type="button">重新开始</button>
-    </div>
-    <span id="pausedHint">按空格或 P 继续</span>
+    <strong class="count" id="pausedCount" aria-live="assertive"></strong>
+    <section class="scroll scroll-pause" aria-labelledby="pauseTitle">
+      <div class="scroll-body">
+        <button class="btn" id="resumeBtn" type="button">继续</button>
+        <button class="btn btn-plain" id="quitBtn" type="button">重新开始</button>
+        <p class="tip"><span class="desk">按空格或 P 继续，</span><span class="touch">继续前</span><br class="desk">会先倒数三下。</p>
+      </div>
+      <div class="scroll-head">
+        <h2 class="vtitle vtitle-sm" id="pauseTitle">暂停</h2>
+      </div>
+    </section>
   </div>
 </main>
 <script src="audio.js"></script>
